@@ -1157,7 +1157,10 @@ async function upsertMatch(env: Env, row: AnyRow) {
       external_updated_at=excluded.external_updated_at,home_logo_url=excluded.home_logo_url,
       away_logo_url=excluded.away_logo_url,time_confirmed=excluded.time_confirmed,
       raw_json=excluded.raw_json,synced_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP
-    WHERE matches.starts_at IS NOT excluded.starts_at
+    WHERE NOT (excluded.source='fff' AND matches.status='finished' AND excluded.status='scheduled'
+      AND matches.home_score IS NOT NULL AND matches.away_score IS NOT NULL
+      AND excluded.home_score IS NULL AND excluded.away_score IS NULL)
+      AND (matches.starts_at IS NOT excluded.starts_at
       OR matches.team_id IS NOT excluded.team_id
       OR matches.competition_team_id IS NOT excluded.competition_team_id
       OR matches.season_id IS NOT excluded.season_id
@@ -1169,7 +1172,7 @@ async function upsertMatch(env: Env, row: AnyRow) {
       OR matches.status IS NOT excluded.status OR matches.event_type IS NOT excluded.event_type
       OR matches.source_url IS NOT excluded.source_url
       OR matches.home_logo_url IS NOT excluded.home_logo_url OR matches.away_logo_url IS NOT excluded.away_logo_url
-      OR matches.time_confirmed IS NOT excluded.time_confirmed`
+      OR matches.time_confirmed IS NOT excluded.time_confirmed)`
   ).bind(...values).run();
   const stored = await env.DB.prepare("SELECT id FROM matches WHERE source=? AND source_id=?")
     .bind(row.source, row.source_id).first<{ id: number }>();

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { browserCollectCompetitionMatches, browserCollectCalendarFallback, browserCollectTeamMonths, fetchCompleteMatches, missingTeamMonthTargets } from '../scripts/fff-match-coverage.mjs';
-import { acceptsPartialImport, fetchZenRows, zenRowsBudget, mergeMatchPayloads, normalizeEpreuves, normalizeEpreuvesFal } from '../scripts/sync-matches.mjs';
+import { acceptsPartialImport, fetchPublicEpreuves, fetchZenRows, zenRowsBudget, mergeMatchPayloads, normalizeEpreuves, normalizeEpreuvesFal } from '../scripts/sync-matches.mjs';
 import worker from '../src/worker';
 import { TestDatabase } from './d1';
 
@@ -18,6 +18,22 @@ const plateau = {
   equipes: [{ club: { clNo: 101544 }, eqNom: 'Escalquens Labege', eqCod: 1, caCod: 'U13' }],
   phNo: 12, poNo: 45609, joNo: 41646, siNo: 3, joDate: date
 };
+
+test('FFF : un calendrier public peut fournir un score lorsque l’API directe est indisponible', async () => {
+  const score = {...match, joue: true, recevant: {...match.recevant, buts: 0}, visiteur: {...match.visiteur, buts: 2}};
+  const request = async (href: string) => {
+    const url = new URL(href);
+    assert.equal(url.host, 'epreuves.fff.fr');
+    const state = url.pathname.endsWith('/club') ? {} : {
+      'analog_GET|/api/data/matches?idEquipe=2026_101544_U15F_5': {status: 200, body: collection([score])}
+    };
+    return new Response(`<script id="ng-state">${JSON.stringify(state)}</script>`);
+  };
+  const result = await fetchPublicEpreuves(2026, request);
+  const [row] = normalizeEpreuves(result.matches['hydra:member']);
+  assert.deepEqual([row.status, row.home_score, row.away_score], ['finished', 0, 2]);
+  assert.equal(result.matchMonths, 0);
+});
 
 test('ZenRows : aucun appel sans budget et plafond commun aux appels concurrents', async () => {
   let calls = 0;
@@ -209,6 +225,10 @@ test('D1 : import partiel sans suppression, puis retrait des seuls matchs FFF ab
   assert.equal((await standingsImport([regional])).status, 200);
   assert.equal((await standingsImport([{...regional, points: 3}])).status, 200);
   assert.deepEqual(DB.db.prepare('SELECT points FROM standings ORDER BY phase_id').all().map(row => row.points), [10, 3]);
+  await ingest([{...row, source_id: '401', status: 'finished', home_score: 0, away_score: 2}], 'error', false);
+  await ingest([{...row, source_id: '401', status: 'scheduled', home_score: null, away_score: null}], 'error', false);
+  const savedScore = DB.db.prepare("SELECT status,home_score,away_score FROM matches WHERE source_id='401'").get();
+  assert.deepEqual(Object.values(savedScore!), ['finished', 0, 2]);
 });
 
 test('FFF : la préproduction accepte uniquement les imports de secours effectivement terminés', () => {

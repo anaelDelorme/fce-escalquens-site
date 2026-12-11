@@ -59,15 +59,10 @@ const addressText=value=>{
 async function fetchOk(url,kind='json',extraHeaders={}){const response=await fetch(url,{headers:{...headers,...extraHeaders},redirect:'follow'});if(!response.ok){const detail=(await response.text()).replace(/\s+/g,' ').slice(0,180);throw new Error(`${new URL(url).hostname} HTTP ${response.status}${detail?` — ${detail}`:''}`)}return kind==='text'?response.text():response.json()}
 const payloadItems=payload=>Array.isArray(payload)?payload:payload['hydra:member']||payload.items||payload.data||payload.matches||[];
 const parseJson=(value,label='réponse')=>{try{return typeof value==='string'?JSON.parse(value):value}catch{throw new Error(`${label} JSON invalide`)}};
-const epreuvesPayloadsFromState=state=>{
+const epreuvesFalFromState=state=>{
   const values=(Array.isArray(state)?state:[state]).flatMap(item=>Object.entries(item||{}));
-  const matches=values.find(([key,value])=>key.includes('analog_GET|/api/data/matches?')&&value?.status===200&&value?.body)?.[1]?.body||null;
-  const fal=values.find(([key,value])=>key.includes(`/api/fal/cdg/${DISTRICT_NO}/club/${CLUB_NO}/sites?`)&&value?.status===200&&value?.body)?.[1]?.body||null;
-  return {matches,fal};
-};
-const epreuvesPayloadsFromHtml=html=>{
-  const match=String(html||'').match(/<script[^>]+id=["']ng-state["'][^>]*>([\s\S]*?)<\/script>/i);
-  return match?epreuvesPayloadsFromState(parseJson(match[1],'ng-state')):{matches:null,fal:null};
+  return values.filter(([key,value])=>key.includes(`/api/fal/cdg/${DISTRICT_NO}/club/${CLUB_NO}/sites?`)
+    &&value?.status===200&&Array.isArray(value.body?.sites)).map(([,value])=>value.body);
 };
 const embeddedPayloadFromHtml=(html,id)=>{
   const match=String(html||'').match(new RegExp(`<script[^>]+id=["']${id}["'][^>]*>([\\s\\S]*?)<\\/script>`,'i'));
@@ -1033,6 +1028,31 @@ export async function fetchZenRows(targetUrls){
   return payloads;
 }
 
+export async function fetchPublicEpreuves(seasonYear, request=fetch){
+  const page=new URL(`https://epreuves.fff.fr/competition/club/${CLUB_CODE}-f-c-escalquens/club`);
+  const response=await request(page.href,{headers:{...headers,accept:'text/html'},signal:AbortSignal.timeout(8000)});
+  if(!response.ok)throw new Error(`calendrier public FFF HTTP ${response.status}`);
+  const html=await response.text();
+  const raw=html.match(/<script[^>]+id=["']ng-state["'][^>]*>([\s\S]*?)<\/script>/i)?.[1];
+  if(!raw)throw new Error('données du calendrier public FFF absentes');
+  const state=parseJson(raw,'ng-state');
+  const teamLinks=[...html.matchAll(/href=["']([^"']*\/equipe\/[\w-]+[^"']*)["']/gi)]
+    .map(([,href])=>({getAttribute:()=>href}));
+  const calendars=await browserCollectCalendarFallback(state,seasonYear,CLUB_NO,true,[],{
+    document:{documentElement:{outerHTML:html},querySelectorAll:()=>teamLinks},
+    location:page,
+    fetch:(path,options)=>request(new URL(path,page).href,options)
+  });
+  const matches=mergeMatchPayloads(calendars.collections);
+  const fal=mergeFalPayloads(epreuvesFalFromState(state));
+  if(!normalizeEpreuves(payloadItems(matches)).length&&!normalizeEpreuvesFal(fal).length){
+    throw new Error('calendrier public FFF vide');
+  }
+  // Le rendu initial ne prouve pas une couverture mensuelle du club.
+  return {...epreuvesPayloadFromZenRows(''),matches,fal,calendarTeamIds:calendars.teamIds,
+    calendarPoolPaths:calendars.poolPaths};
+}
+
 async function fetchEpreuves(targetUrls){
   try{
     const extraHeaders={accept:'application/ld+json, application/json',referer:`https://epreuves.fff.fr/competition/club/${CLUB_CODE}-escalquens-fc/club`};
@@ -1067,7 +1087,10 @@ async function fetchEpreuves(targetUrls){
       return {payloads:direct,transport:'direct partiel'};
     }
   }catch(directError){
-    if(!zenRowsEnabled())throw directError;
+    if(!zenRowsEnabled()){
+      try{return {payloads:await fetchPublicEpreuves(targetUrls.seasonYear),transport:'calendriers publics FFF'}}
+      catch(publicError){throw new Error(`FFF direct : ${directError.message} ; ${publicError.message}`)}
+    }
     console.log(`Accès FFF direct indisponible, essai via ZenRows : ${String(directError?.message||directError).replace(/\r?\n/g,' ')}`);
     try{return {payloads:await fetchZenRows(targetUrls),transport:'zenrows-browser'}}
     catch(zenrowsError){throw new Error(`FFF direct : ${directError?.message||directError} ; ZenRows : ${zenrowsError?.message||zenrowsError}`)}
