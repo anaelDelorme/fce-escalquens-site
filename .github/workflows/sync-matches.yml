@@ -53,8 +53,8 @@ jobs:
         env:
           FCE_SITE_URL: ${{ secrets.FCE_SITE_URL }}
           FCE_SYNC_TOKEN: ${{ secrets.FCE_SYNC_TOKEN }}
-          FCE_ZENROWS_MAX_REQUESTS: ${{ github.event_name == 'workflow_dispatch' && inputs.zenrows_max_requests || '0' }}
-          ZENROWS_API_KEY: ${{ github.event_name == 'workflow_dispatch' && inputs.zenrows_max_requests > 0 && secrets.ZENROWS_API_KEY || '' }}
+          FCE_ZENROWS_MAX_REQUESTS: ${{ github.event_name == 'workflow_dispatch' && inputs.zenrows_max_requests || (github.event_name == 'schedule' && github.event.schedule == '7 20 * * 1' && github.run_attempt == '1' && vars.FCE_ZENROWS_WEEKLY == 'true' && '1') || '0' }}
+          ZENROWS_API_KEY: ${{ ((github.event_name == 'workflow_dispatch' && inputs.zenrows_max_requests > 0) || (github.event_name == 'schedule' && github.event.schedule == '7 20 * * 1' && github.run_attempt == '1' && vars.FCE_ZENROWS_WEEKLY == 'true')) && secrets.ZENROWS_API_KEY || '' }}
 
       - name: Ouvrir l’alerte de synchronisation
         if: failure()
