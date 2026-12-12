@@ -2,6 +2,7 @@ import { browserCollectStandings, verified2026 } from './standings-integrated.mj
 import { pathToFileURL } from 'node:url';
 import { dofaMatchCollections, fetchDofaPools, fetchDofaSeason } from './fff-dofa.mjs';
 import { browserProbePublicCalendar } from './fff-public-calendar-probe.mjs';
+import { readZenRowsQuota, ZENROWS_CREDITS_PER_REQUEST } from './fff-zenrows-quota.mjs';
 import { browserCollectPublishedWeeks } from './fff-published-weeks.mjs';
 import { browserCollectCompetitionMatches, browserCollectCalendarFallback, browserCollectTeamMonths, fetchCompleteMatches, isCompleteMatchCollection, missingTeamMonthTargets } from './fff-match-coverage.mjs';
 const SYNC_VERSION='2026.11.23-semaines-publiees',CLUB_NO='101544',CLUB_CODE='550350',DISTRICT_NO='86';
@@ -1613,6 +1614,17 @@ export function acceptsPartialImport({enabled,hasMatches,failures,accepted,expec
 }
 
 async function main(){
+  if(process.env.FCE_ZENROWS_REQUIRE_FREE_QUOTA==='true'&&zenRowsEnabled()){
+    try{
+      const quota=await readZenRowsQuota(process.env.ZENROWS_API_KEY);
+      if(!quota.free||quota.spendable<ZENROWS_CREDITS_PER_REQUEST){
+        throw new Error('enveloppe gratuite insuffisante');
+      }
+    }catch{
+      paidRequests=zenRowsBudget('0');
+      console.log('::warning title=Quota ZenRows::Collecte payante ignorée : quota gratuit insuffisant ou indisponible.');
+    }
+  }
   let rows=[],sources=[],matchSnapshot,hasMatches=false;
   try{
     const result=await collectEpreuvesFFF();

@@ -11,6 +11,8 @@ on:
   schedule:
     - cron: "7 20 * * *" # tous les jours à 20 h 07
       timezone: "Europe/Paris"
+    - cron: "7 14 * * 6,0" # samedi et dimanche à 14 h 07
+      timezone: "Europe/Paris"
 
 concurrency:
   group: sync-matches
@@ -40,6 +42,7 @@ jobs:
           FCE_SYNC_TOKEN: ${{ secrets.FCE_SYNC_TOKEN }}
           FCE_ZENROWS_MAX_REQUESTS: ${{ github.event_name == 'workflow_dispatch' && inputs.zenrows_max_requests || (github.event_name == 'schedule' && github.run_attempt == '1' && '1') || '0' }}
           ZENROWS_API_KEY: ${{ ((github.event_name == 'workflow_dispatch' && inputs.zenrows_max_requests > 0) || (github.event_name == 'schedule' && github.run_attempt == '1')) && secrets.ZENROWS_API_KEY || '' }}
+          FCE_ZENROWS_REQUIRE_FREE_QUOTA: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
 
       - name: Ouvrir l’alerte de synchronisation
         if: failure()

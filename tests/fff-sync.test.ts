@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { browserCollectCompetitionMatches, browserCollectCalendarFallback, browserCollectTeamMonths, fetchCompleteMatches, missingTeamMonthTargets } from '../scripts/fff-match-coverage.mjs';
+import { readZenRowsQuota } from '../scripts/fff-zenrows-quota.mjs';
 import { acceptsPartialImport, fetchPublicEpreuves, fetchZenRows, zenRowsBudget, mergeMatchPayloads, normalizeEpreuves, normalizeEpreuvesFal } from '../scripts/sync-matches.mjs';
 import worker from '../src/worker';
 import { TestDatabase } from './d1';
@@ -18,6 +19,22 @@ const plateau = {
   equipes: [{ club: { clNo: 101544 }, eqNom: 'Escalquens Labege', eqCod: 1, caCod: 'U13' }],
   phNo: 12, poNo: 45609, joNo: 41646, siNo: 3, joDate: date
 };
+
+test('ZenRows : le quota disponible tient compte du compte et des limites de sa clé', async () => {
+  const account = {credit_limit: 5000, usage_credits: 4980, plan: {name: 'Trial'}};
+  const request = async (url: string, options: RequestInit) => {
+    assert.equal(url, 'https://api.zenrows.com/v1/subscriptions/self/details');
+    assert.equal(new Headers(options.headers).get('X-API-Key'), 'test');
+    return Response.json(account);
+  };
+  assert.deepEqual(await readZenRowsQuota('test', request),
+    {free: true, spendable: 20, coversSchedule: true});
+  const capped = await readZenRowsQuota('test', async () => Response.json({
+    ...account, usage_credits: 0, api_key: {caps: [{window: 'month', credits: 1000, remaining_credits: 5}]}
+  }));
+  assert.deepEqual(capped, {free: true, spendable: 5, coversSchedule: false});
+  await assert.rejects(readZenRowsQuota('test', async () => new Response(null, {status: 402})), /HTTP 402/);
+});
 
 test('FFF : un calendrier public peut fournir un score lorsque l’API directe est indisponible', async () => {
   const score = {...match, joue: true, recevant: {...match.recevant, buts: 0}, visiteur: {...match.visiteur, buts: 2}};
