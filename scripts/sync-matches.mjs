@@ -40,8 +40,16 @@ export function zenRowsHttpError(status, body){
   const code=error?.code;
   const providerCode=typeof code==='string'&&/^(?:AUTH|REQS|RESP|CTMG)\d{3}$/.test(code)?` (${code})`:'';
   if(code==='AUTH010'){
-    const option=typeof error.detail==='string'&&error.detail.match(/\b(?:proxy_country|premium_proxy|js_instructions|js_render)\b/i)?.[0];
-    return `HTTP ${status}${providerCode} — option ZenRows hors forfait${option?` (${option.toLowerCase()})`:''}`;
+    const detail=typeof error.detail==='string'?error.detail:'';
+    const options=[
+      [/proxy_country|geo.?target/i,'proxy_country'],
+      [/premium[ _-]prox|residential[ _-]prox/i,'premium_proxy'],
+      [/js_instructions|(?:javascript|js)[ _-]instructions/i,'js_instructions'],
+      [/js_render|(?:javascript|js)[ _-]render/i,'js_render'],
+      [/json_response|json[ _-]response/i,'json_response']
+    ];
+    const option=options.find(([pattern])=>pattern.test(detail))?.[1];
+    return `HTTP ${status}${providerCode} — option ZenRows hors forfait${option?` (${option})`:''}`;
   }
   return `HTTP ${status}${providerCode}`;
 }
@@ -287,8 +295,6 @@ async function fetchPlateauDetailsZenRows(falPayload,existingEntries=[]){
   url.searchParams.set('apikey',apiKey);
   url.searchParams.set('url',missingTargets[0].url);
   url.searchParams.set('js_render','true');
-  url.searchParams.set('premium_proxy','true');
-  url.searchParams.set('json_response','false');
   url.searchParams.set('js_instructions',JSON.stringify(instructions));
 
   const response=await zenRows().request(url,{headers:{accept:'application/json'},redirect:'follow',signal:AbortSignal.timeout(90000)});
@@ -380,8 +386,6 @@ async function runFffBrowser(evaluate,ready,label, pagePath){
   url.searchParams.set('apikey',apiKey);
   url.searchParams.set('url',clubPage);
   url.searchParams.set('js_render','true');
-  url.searchParams.set('premium_proxy','true');
-  url.searchParams.set('json_response','false');
   url.searchParams.set('js_instructions',JSON.stringify(instructions));
   const response=await zenRows().request(url,{headers:{accept:'application/json'},redirect:'follow',signal:AbortSignal.timeout(90000)});
   const body=await response.text();
