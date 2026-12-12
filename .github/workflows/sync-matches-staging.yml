@@ -24,6 +24,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  quota:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Vérifier l’enveloppe gratuite ZenRows
+        run: node scripts/fff-zenrows-quota.mjs
+        env:
+          ZENROWS_API_KEY: ${{ secrets.ZENROWS_API_KEY }}
+
   sync:
     if: ${{ !inputs.diagnostic_calendrier }}
     runs-on: ubuntu-latest

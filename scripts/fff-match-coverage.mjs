@@ -41,7 +41,8 @@ export function isCompleteMatchCollection(payload) {
 
 // Serialized into the browser session. SSR responses supply positive evidence
 // even when requests to the competition API fail inside that session.
-export async function browserCollectCalendarFallback(initialState, seasonYear, clubNo, fetchTeamCalendars, knownTeams = []) {
+export async function browserCollectCalendarFallback(initialState, seasonYear, clubNo, fetchTeamCalendars, knownTeams = [],
+  { document: page = document, location: address = location, fetch: request = fetch } = {}) {
   const stateEntries = state => (Array.isArray(state) ? state : [state])
     .flatMap(root => Object.entries(root || {}));
   const matchCollections = state => stateEntries(state)
@@ -59,7 +60,7 @@ export async function browserCollectCalendarFallback(initialState, seasonYear, c
   };
   const discoveredPools = () => [...pools].map(([path, teams]) => ({path, teamIds: [...teams].sort()}))
     .sort((a, b) => a.path.localeCompare(b.path));
-  discoverPools(document.documentElement?.outerHTML);
+  discoverPools(page.documentElement?.outerHTML);
   discoverPools(JSON.stringify(initialState));
   const collections = matchCollections(initialState).map(entry => entry.body);
   if (!fetchTeamCalendars) return {collections, results: [], poolPaths: discoveredPools()};
@@ -71,7 +72,7 @@ export async function browserCollectCalendarFallback(initialState, seasonYear, c
 
   // This published team calendar is a known fallback for the 2026 season.
   addTeam('2026_101544_U15F_5');
-  for (const link of document.querySelectorAll('a[href*="/equipe/"]')) {
+  for (const link of page.querySelectorAll('a[href*="/equipe/"]')) {
     addTeam(link.getAttribute('href')?.match(/\/equipe\/([^/?#]+)/)?.[1]);
   }
   for (const [key, value] of stateEntries(initialState)) {
@@ -86,8 +87,8 @@ export async function browserCollectCalendarFallback(initialState, seasonYear, c
   await Promise.all(Array.from({length: Math.min(4, ordered.length)}, async () => {
     for (const id of pending) {
       try {
-        const url = location.pathname.replace(/\/club\/?$/, '') + '/equipe/' + id + '/resultat-calendrier';
-        const response = await fetch(url, {headers: {Accept: 'text/html'}, credentials: 'include', signal: AbortSignal.timeout(8000)});
+        const url = address.pathname.replace(/\/club\/?$/, '') + '/equipe/' + id + '/resultat-calendrier';
+        const response = await request(url, {headers: {Accept: 'text/html'}, credentials: 'include', signal: AbortSignal.timeout(8000)});
         if (!response.ok) {
           results.push({id, status: response.status, collections: 0});
           continue;
