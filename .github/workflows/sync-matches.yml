@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       zenrows_max_requests:
-        description: "Budget ZenRows (0 à 30 requêtes, 1 pour regrouper matchs et classements)"
+        description: "Budget ZenRows (1 par défaut, 0 sans ZenRows, maximum 30)"
         type: number
-        default: 0
+        default: 1
 
   schedule:
     - cron: "7 20 * * *" # tous les jours à 20 h 07
@@ -42,7 +42,7 @@ jobs:
           FCE_SYNC_TOKEN: ${{ secrets.FCE_SYNC_TOKEN }}
           FCE_ZENROWS_MAX_REQUESTS: ${{ github.event_name == 'workflow_dispatch' && inputs.zenrows_max_requests || (github.event_name == 'schedule' && github.run_attempt == '1' && '1') || '0' }}
           ZENROWS_API_KEY: ${{ ((github.event_name == 'workflow_dispatch' && inputs.zenrows_max_requests > 0) || (github.event_name == 'schedule' && github.run_attempt == '1')) && secrets.ZENROWS_API_KEY || '' }}
-          FCE_ZENROWS_REQUIRE_FREE_QUOTA: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
+          FCE_ZENROWS_REQUIRE_FREE_QUOTA: "true"
 
       - name: Ouvrir l’alerte de synchronisation
         if: failure()
