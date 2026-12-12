@@ -1084,7 +1084,7 @@ async function requestFffViaZenRows(target){
   const url=new URL('https://api.zenrows.com/v1/');
   url.searchParams.set('url',page.href);
   const response=await zenRows().request(url,{
-    headers:{'X-API-Key':process.env.ZENROWS_API_KEY},redirect:'error',signal:AbortSignal.timeout(20000)
+    headers:{'X-API-Key':process.env.ZENROWS_API_KEY},redirect:'error',signal:AbortSignal.timeout(45000)
   });
   if(!response.ok)throw new Error(zenRowsHttpError(response.status,await response.text()));
   const credits=response.headers.get('x-request-credits');
@@ -1096,10 +1096,15 @@ async function fetchStandardZenRows(seasonYear){
   const page=new URL(`https://epreuves.fff.fr/competition/club/${CLUB_CODE}-f-c-escalquens/club`);
   const dofa=await fetchDofaSeason({clubNo:CLUB_NO,seasonYear},requestFffViaZenRows);
   let payloads=epreuvesPayloadFromZenRows('');
+  let html='';
   try{
     const response=await requestFffViaZenRows(page);
-    const html=await response.text();
+    html=await response.text();
     payloads=await readPublicEpreuves(html,page,seasonYear,requestFffViaZenRows,false);
+  }catch(error){
+    console.log(`::warning title=Page club FFF::${String(error?.message||error).replace(/\r?\n/g,' ')}`);
+  }
+  try{
     const {Window}=await import('happy-dom');
     const window=new Window({url:page.href,settings:{
       enableJavaScriptEvaluation:false,disableJavaScriptFileLoading:true,disableCSSFileLoading:true,
@@ -1119,7 +1124,7 @@ async function fetchStandardZenRows(seasonYear){
       payloads.standingsMetaPresent=standings.standingsMetaPresent;
     }finally{await window.happyDOM.close()}
   }catch(error){
-    console.log(`::warning title=Pages FFF::${String(error?.message||error).replace(/\r?\n/g,' ')}`);
+    console.log(`::warning title=Classements FFF::${String(error?.message||error).replace(/\r?\n/g,' ')}`);
   }
   if(!dofa.rows.length&&!payloadItems(payloads.matches).length&&!payloads.fal.sites?.length){
     throw new Error(`ZenRows standard : ${[...new Set(dofa.errors)].slice(0,4).join(' ; ')}`);
@@ -1477,7 +1482,8 @@ async function collectEpreuvesFFF(){
   const incomplete=[];
   if(!fullMatches)incomplete.push(`matchs : ${payloads.matchMonths}/12 mois valides, ${seasonMatches.length} matchs exploitables`);
   if(payloads.falMonths!==12)incomplete.push(`plateaux : ${payloads.falMonths}/12 mois valides`);
-  console.log(`FFF : ${seasonMatches.length} matchs et ${plateaux.length} plateaux reçus via ${transport}.`);
+  const scoredMatches=seasonMatches.filter(row=>row.home_score!=null&&row.away_score!=null).length;
+  console.log(`FFF : ${seasonMatches.length} matchs (dont ${scoredMatches} avec score) et ${plateaux.length} plateaux reçus via ${transport}.`);
   return {
     rows:[...seasonMatches,...plateaux],
     incomplete,
