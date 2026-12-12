@@ -259,6 +259,13 @@ test('D1 : import partiel sans suppression, puis retrait des seuls matchs FFF ab
   await ingest([{...row, source_id: '401', status: 'scheduled', home_score: null, away_score: null}], 'error', false);
   const savedScore = DB.db.prepare("SELECT status,home_score,away_score FROM matches WHERE source_id='401'").get();
   assert.deepEqual(Object.values(savedScore!), ['finished', 0, 2]);
+
+  await ingest([{...row, source_id: '402', competition: 'U15 Territoire F · POULE F', venue: 'Stade municipal'}], 'error', false);
+  await ingest([{...row, source_id: '402', team_fff_id: '', category: '', competition: 'U15',
+    status: 'finished', home_score: 2, away_score: 0, raw_json: {dofa: {ma_no: 402}}}], 'error', false);
+  const updated = DB.db.prepare(`SELECT m.category, m.competition, m.venue, m.home_score, m.away_score, t.fff_team_id
+    FROM matches m JOIN team_competitions t ON t.id=m.competition_team_id WHERE m.source_id='402'`).get();
+  assert.deepEqual(Object.values(updated!), ['U15F', 'U15 Territoire F · POULE F', 'Stade municipal', 2, 0, row.team_fff_id]);
 });
 
 test('FFF : la préproduction accepte uniquement les imports de secours effectivement terminés', () => {
