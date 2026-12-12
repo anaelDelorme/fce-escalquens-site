@@ -13,7 +13,8 @@ export const verified2026=[
   '/competition/engagement/454409-senior-departemental-5-11teamsports/phase/1/5/classement'
 ];
 
-export async function browserCollectStandings(_saved, clubNo, clubCode, seasonStartYear, knownCompetitions = [], poolLabels = {}) {
+export async function browserCollectStandings(_saved, clubNo, clubCode, seasonStartYear, knownCompetitions = [], poolLabels = {}, environment = {document, location, DOMParser, fetch}) {
+  const {document, location, DOMParser, fetch} = environment;
   const targets=new Map();
   const directTeamTargets=new Map();
 

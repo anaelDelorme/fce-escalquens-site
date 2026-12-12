@@ -1,7 +1,8 @@
 import {pathToFileURL} from 'node:url';
 
-// Rendu JavaScript avec proxy premium sur un site protégé.
-export const ZENROWS_CREDITS_PER_REQUEST = 25;
+// Requêtes standard vers les API et les pages FFF pré-rendues.
+export const ZENROWS_CREDITS_PER_REQUEST = 1;
+export const ZENROWS_MAX_CREDITS_PER_RUN = 25;
 const usageUrl = 'https://api.zenrows.com/v1/subscriptions/self/details';
 const isCreditCount = value => Number.isSafeInteger(value) && value >= 0;
 const scheduleRequests = {day: 2, week: 9, month: 41, billing_period: 41};
@@ -20,11 +21,11 @@ export async function readZenRowsQuota(apiKey, request = fetch) {
   }
   const free = ['free', 'trial'].includes(String(data.plan?.name || '').trim().toLowerCase());
   let spendable = Math.max(0, data.credit_limit - data.usage_credits);
-  let coversSchedule = free && data.credit_limit >= scheduleRequests.month * ZENROWS_CREDITS_PER_REQUEST;
+  let coversSchedule = free && data.credit_limit >= scheduleRequests.month * ZENROWS_MAX_CREDITS_PER_RUN;
   for (const cap of data.api_key?.caps || []) {
     if (cap.unavailable) throw new Error('Limite de la clé ZenRows indisponible');
     const requests = scheduleRequests[cap.window];
-    if (requests && (!isCreditCount(cap.credits) || cap.credits < requests * ZENROWS_CREDITS_PER_REQUEST)) {
+    if (requests && (!isCreditCount(cap.credits) || cap.credits < requests * ZENROWS_MAX_CREDITS_PER_RUN)) {
       coversSchedule = false;
     }
     if (isCreditCount(cap.remaining_credits)) {
