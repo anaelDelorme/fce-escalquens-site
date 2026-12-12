@@ -67,6 +67,11 @@ test('ZenRows : aucun appel sans budget et plafond commun aux appels concurrents
   const outcomes = await Promise.allSettled(Array.from({length: 4}, () => budget.request('https://api.zenrows.com/v1/')));
   assert.equal(outcomes.filter(result => result.status === 'fulfilled').length, 2);
   assert.equal(calls, 2);
+  const limitedByCredits = zenRowsBudget('30', request, 49);
+  assert.equal(limitedByCredits.limit, 1);
+  await limitedByCredits.request('https://api.zenrows.com/v1/');
+  await assert.rejects(limitedByCredits.request('https://api.zenrows.com/v1/'), /Budget ZenRows/);
+  assert.equal(zenRowsBudget('1', request, 24).available(), false);
   const refused = zenRowsBudget('2', async () => new Response(null, {status: 429}));
   await refused.request('https://api.zenrows.com/v1/');
   assert.equal(refused.available(), false);

@@ -12,10 +12,12 @@ const standingsEndpoint=siteUrl+'/internal/sync/standings';
 const statusEndpoint=siteUrl+'/internal/sync/status';
 const token=process.env.FCE_SYNC_TOKEN;
 
-export function zenRowsBudget(value, request=fetch){
-  const limit=/^(?:[1-9]|[12][0-9]|30)$/.test(String(value||''))?Number(value):0;
+export function zenRowsBudget(value, request=fetch, availableCredits=Infinity){
+  const requested=/^(?:[1-9]|[12][0-9]|30)$/.test(String(value||''))?Number(value):0;
+  const limit=Math.min(requested,Math.floor(availableCredits/ZENROWS_CREDITS_PER_REQUEST));
   let remaining=limit;
   return {
+    limit,
     available:()=>remaining>0,
     async request(url,options){
       if(!remaining)throw new Error('Budget ZenRows épuisé ou désactivé');
@@ -499,7 +501,7 @@ async function collectStandingsSeparately(payloads, seasonYear){
 }
 
 export async function fetchZenRows(targetUrls){
-  const singleRequest=process.env.FCE_ZENROWS_MAX_REQUESTS==='1';
+  const singleRequest=zenRows().limit===1;
   // L'application Angular lit un jeton dynamique dans ng-state et l'envoie
   // dans X-Competition. Sans cet en-tête, l'API répond 200 avec des listes vides.
   const browserTargets=[
@@ -1620,11 +1622,15 @@ async function main(){
       if(!quota.free||quota.spendable<ZENROWS_CREDITS_PER_REQUEST){
         throw new Error('enveloppe gratuite insuffisante');
       }
+      paidRequests=zenRowsBudget(zenRows().limit,fetch,quota.spendable);
     }catch{
       paidRequests=zenRowsBudget('0');
       console.log('::warning title=Quota ZenRows::Collecte payante ignorée : quota gratuit insuffisant ou indisponible.');
     }
   }
+  console.log(zenRowsEnabled()
+    ? `FFF : au maximum ${zenRows().limit} requête(s) ZenRows pour ce lancement.`
+    : 'FFF : lancement sans ZenRows. Seules les sources directes seront consultées.');
   let rows=[],sources=[],matchSnapshot,hasMatches=false;
   try{
     const result=await collectEpreuvesFFF();
