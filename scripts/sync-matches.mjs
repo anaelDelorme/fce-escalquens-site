@@ -33,6 +33,14 @@ let paidRequests;
 const zenRows=()=>paidRequests??=zenRowsBudget(process.env.FCE_ZENROWS_MAX_REQUESTS);
 const zenRowsEnabled=()=>Boolean(process.env.ZENROWS_API_KEY)&&zenRows().available();
 
+export function zenRowsHttpError(status, body){
+  let code;
+  try{code=JSON.parse(body)?.code}catch{}
+  // Ne pas transmettre le corps de la réponse, qui peut reprendre l’URL et ses paramètres.
+  const providerCode=typeof code==='string'&&/^(?:AUTH|REQS|RESP|CTMG)\d{3}$/.test(code)?` (${code})`:'';
+  return `HTTP ${status}${providerCode}`;
+}
+
 let latestStandings=[];
 let latestStandingsInfo={
   attempted:false,
@@ -281,7 +289,7 @@ async function fetchPlateauDetailsZenRows(falPayload,existingEntries=[]){
 
   const response=await zenRows().request(url,{headers:{accept:'application/json'},redirect:'follow',signal:AbortSignal.timeout(90000)});
   const body=await response.text();
-  if(!response.ok)throw new Error(`ZenRows plateaux HTTP ${response.status}`);
+  if(!response.ok)throw new Error(`ZenRows plateaux ${zenRowsHttpError(response.status,body)}`);
 
   const credits=response.headers.get('x-request-credits');
   const cost=response.headers.get('x-request-cost');
@@ -374,7 +382,7 @@ async function runFffBrowser(evaluate,ready,label, pagePath){
   url.searchParams.set('js_instructions',JSON.stringify(instructions));
   const response=await zenRows().request(url,{headers:{accept:'application/json'},redirect:'follow',signal:AbortSignal.timeout(90000)});
   const body=await response.text();
-  if(!response.ok)throw new Error(`HTTP ${response.status}`);
+  if(!response.ok)throw new Error(zenRowsHttpError(response.status,body));
   const credits=response.headers.get('x-request-credits');
   const cost=response.headers.get('x-request-cost');
   if(credits)console.log(`${label} : ${credits} crédit(s) consommé(s).`);

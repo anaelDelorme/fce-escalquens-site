@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { browserCollectCompetitionMatches, browserCollectCalendarFallback, browserCollectTeamMonths, fetchCompleteMatches, missingTeamMonthTargets } from '../scripts/fff-match-coverage.mjs';
 import { readZenRowsQuota } from '../scripts/fff-zenrows-quota.mjs';
-import { acceptsPartialImport, fetchPublicEpreuves, fetchZenRows, zenRowsBudget, mergeMatchPayloads, normalizeEpreuves, normalizeEpreuvesFal } from '../scripts/sync-matches.mjs';
+import { acceptsPartialImport, fetchPublicEpreuves, fetchZenRows, zenRowsBudget, zenRowsHttpError, mergeMatchPayloads, normalizeEpreuves, normalizeEpreuvesFal } from '../scripts/sync-matches.mjs';
 import worker from '../src/worker';
 import { TestDatabase } from './d1';
 
@@ -34,6 +34,12 @@ test('ZenRows : le quota disponible tient compte du compte et des limites de sa 
   }));
   assert.deepEqual(capped, {free: true, spendable: 5, coversSchedule: false});
   await assert.rejects(readZenRowsQuota('test', async () => new Response(null, {status: 402})), /HTTP 402/);
+});
+
+test('ZenRows : le diagnostic expose le code du fournisseur sans publier le corps de la réponse', () => {
+  assert.equal(zenRowsHttpError(402, '{"code":"AUTH004","detail":"apikey=secret"}'), 'HTTP 402 (AUTH004)');
+  assert.equal(zenRowsHttpError(402, '{"code":"apikey=secret"}'), 'HTTP 402');
+  assert.equal(zenRowsHttpError(502, '<p>apikey=secret</p>'), 'HTTP 502');
 });
 
 test('FFF : un calendrier public peut fournir un score lorsque l’API directe est indisponible', async () => {
