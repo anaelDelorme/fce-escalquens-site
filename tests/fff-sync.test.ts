@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { browserCollectCompetitionMatches, browserCollectCalendarFallback, browserCollectTeamMonths, fetchCompleteMatches, missingTeamMonthTargets } from '../scripts/fff-match-coverage.mjs';
 import { readZenRowsQuota } from '../scripts/fff-zenrows-quota.mjs';
-import { acceptsPartialImport, fetchPublicEpreuves, fetchZenRows, zenRowsBudget, mergeMatchPayloads, normalizeEpreuves, normalizeEpreuvesFal } from '../scripts/sync-matches.mjs';
+import { acceptsPartialImport, fetchPublicEpreuves, fetchZenRows, zenRowsBudget, zenRowsHttpError, mergeMatchPayloads, normalizeEpreuves, normalizeEpreuvesFal } from '../scripts/sync-matches.mjs';
 import worker from '../src/worker';
 import { TestDatabase } from './d1';
 
@@ -34,6 +34,14 @@ test('ZenRows : le quota disponible tient compte du compte et des limites de sa 
   }));
   assert.deepEqual(capped, {free: true, spendable: 5, coversSchedule: false});
   await assert.rejects(readZenRowsQuota('test', async () => new Response(null, {status: 402})), /HTTP 402/);
+});
+
+test('ZenRows : le diagnostic expose le code du fournisseur sans publier le corps de la réponse', () => {
+  assert.equal(zenRowsHttpError(402, '{"code":"AUTH004","detail":"apikey=secret"}'), 'HTTP 402 (AUTH004)');
+  assert.equal(zenRowsHttpError(402, '{"code":"AUTH010","detail":"Option proxy_country requires an upgrade: apikey=secret"}'),
+    'HTTP 402 (AUTH010) — option ZenRows hors forfait (proxy_country)');
+  assert.equal(zenRowsHttpError(402, '{"code":"apikey=secret"}'), 'HTTP 402');
+  assert.equal(zenRowsHttpError(502, '<p>apikey=secret</p>'), 'HTTP 502');
 });
 
 test('FFF : un calendrier public peut fournir un score lorsque l’API directe est indisponible', async () => {
@@ -67,11 +75,11 @@ test('ZenRows : aucun appel sans budget et plafond commun aux appels concurrents
   const outcomes = await Promise.allSettled(Array.from({length: 4}, () => budget.request('https://api.zenrows.com/v1/')));
   assert.equal(outcomes.filter(result => result.status === 'fulfilled').length, 2);
   assert.equal(calls, 2);
-  const limitedByCredits = zenRowsBudget('30', request, 49);
+  const limitedByCredits = zenRowsBudget('30', request, 1);
   assert.equal(limitedByCredits.limit, 1);
   await limitedByCredits.request('https://api.zenrows.com/v1/');
   await assert.rejects(limitedByCredits.request('https://api.zenrows.com/v1/'), /Budget ZenRows/);
-  assert.equal(zenRowsBudget('1', request, 24).available(), false);
+  assert.equal(zenRowsBudget('1', request, 0).available(), false);
   const refused = zenRowsBudget('2', async () => new Response(null, {status: 429}));
   await refused.request('https://api.zenrows.com/v1/');
   assert.equal(refused.available(), false);
@@ -251,6 +259,13 @@ test('D1 : import partiel sans suppression, puis retrait des seuls matchs FFF ab
   await ingest([{...row, source_id: '401', status: 'scheduled', home_score: null, away_score: null}], 'error', false);
   const savedScore = DB.db.prepare("SELECT status,home_score,away_score FROM matches WHERE source_id='401'").get();
   assert.deepEqual(Object.values(savedScore!), ['finished', 0, 2]);
+
+  await ingest([{...row, source_id: '402', competition: 'U15 Territoire F · POULE F', venue: 'Stade municipal'}], 'error', false);
+  await ingest([{...row, source_id: '402', team_fff_id: '', category: '', competition: 'U15',
+    status: 'finished', home_score: 2, away_score: 0, raw_json: {dofa: {ma_no: 402}}}], 'error', false);
+  const updated = DB.db.prepare(`SELECT m.category, m.competition, m.venue, m.home_score, m.away_score, t.fff_team_id
+    FROM matches m JOIN team_competitions t ON t.id=m.competition_team_id WHERE m.source_id='402'`).get();
+  assert.deepEqual(Object.values(updated!), ['U15F', 'U15 Territoire F · POULE F', 'Stade municipal', 2, 0, row.team_fff_id]);
 });
 
 test('FFF : la préproduction accepte uniquement les imports de secours effectivement terminés', () => {

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       zenrows_max_requests:
-        description: "Budget ZenRows (0 à 30 requêtes, 1 pour regrouper matchs et classements)"
+        description: "Budget ZenRows en requêtes standard (0 à 25)"
         type: number
         default: 0
       diagnostic_calendrier:
@@ -56,6 +56,9 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
+      - run: npm ci
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.zenrows_max_requests > 0 }}
+
       - name: Synchroniser les matchs en préproduction
         run: node scripts/sync-matches.mjs
         env:
@@ -64,6 +67,7 @@ jobs:
           FCE_SYNC_TOKEN: ${{ secrets.FCE_STAGING_SYNC_TOKEN }}
           FCE_ZENROWS_MAX_REQUESTS: ${{ github.event_name == 'workflow_dispatch' && inputs.zenrows_max_requests || '0' }}
           ZENROWS_API_KEY: ${{ github.event_name == 'workflow_dispatch' && inputs.zenrows_max_requests > 0 && secrets.ZENROWS_API_KEY || '' }}
+          FCE_ZENROWS_REQUIRE_FREE_QUOTA: "true"
 
 
   diagnostic:

@@ -1,6 +1,8 @@
 export const verified2026=[
   '/competition/engagement/454584-coupe-du-district-u14/phase/1/3/classement',
   '/competition/engagement/455739-u15-territoire-f/phase/1/6/classement',
+  '/competition/engagement/461480-u15-fem-r1/phase/1/3/classement',
+  '/competition/engagement/461475-u18-honneur-f/phase/1/2/classement',
   '/competition/engagement/454583-coupe-du-district-u15/phase/1/11/classement',
   '/competition/engagement/454576-coupe-du-conseil-departemental-nord/phase/1/1/classement',
   '/competition/engagement/454557-coupe-feminines-u15f-foot-a-8/phase/1/1/classement',
@@ -13,7 +15,8 @@ export const verified2026=[
   '/competition/engagement/454409-senior-departemental-5-11teamsports/phase/1/5/classement'
 ];
 
-export async function browserCollectStandings(_saved, clubNo, clubCode, seasonStartYear, knownCompetitions = [], poolLabels = {}) {
+export async function browserCollectStandings(_saved, clubNo, clubCode, seasonStartYear, knownCompetitions = [], poolLabels = {}, environment = {document, location, DOMParser, fetch}) {
+  const {document, location, DOMParser, fetch} = environment;
   const targets=new Map();
   const directTeamTargets=new Map();
 

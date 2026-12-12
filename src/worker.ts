@@ -1353,7 +1353,14 @@ async function ingestMatches(request: Request, env: Env) {
   for (const row of rows) {
     try {
       if (!["fff", "district_fal"].includes(row.source) || !row.source_id || !row.starts_at || !row.home_team || !row.away_team) continue;
-    const fffTeamId = String(row.team_fff_id || "");
+    const previous = row.source === "fff" && row.raw_json?.dofa
+      ? await env.DB.prepare(`SELECT t.fff_team_id, m.team_id, m.competition_team_id, m.category, m.competition,
+          m.venue, m.venue_address, m.latitude, m.longitude, m.home_team, m.away_team, m.home_logo_url, m.away_logo_url
+          FROM matches m LEFT JOIN team_competitions t ON t.id=m.competition_team_id
+          WHERE m.source='fff' AND m.source_id=? AND m.season_id=?`)
+        .bind(String(row.source_id), seasonId).first<AnyRow>()
+      : null;
+    const fffTeamId = String(previous?.fff_team_id || row.team_fff_id || "");
     const official = row.official_team || {};
     let entry = fffTeamId ? entries.get(fffTeamId) : null;
     if (fffTeamId && !entry) {
@@ -1383,7 +1390,7 @@ async function ingestMatches(request: Request, env: Env) {
       if (Number(inserted.meta.changes || 0) > 0) {
         discovered++;
       }
-    } else if (entry && !refreshedEntries.has(fffTeamId)) {
+    } else if (entry && !previous?.fff_team_id && !refreshedEntries.has(fffTeamId)) {
       await env.DB.prepare(`UPDATE team_competitions SET
         name=?,team_number=?,category_code=?,competition_name=?,division=?,pool=?,
         last_seen_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP
@@ -1425,8 +1432,16 @@ async function ingestMatches(request: Request, env: Env) {
     const team = entry ? (teams.results || []).find(candidate => candidate.id === entry.team_id) : group;
     changed += await upsertMatch(env, {
       ...row,
-      team_id: team?.id ?? null,
-      competition_team_id: entry?.id ?? null,
+      team_id: team?.id ?? previous?.team_id ?? null,
+      competition_team_id: entry?.id ?? previous?.competition_team_id ?? null,
+      category: previous?.category || row.category,
+      competition: previous?.competition || row.competition,
+      venue: row.venue || previous?.venue,
+      venue_address: row.venue_address || previous?.venue_address,
+      latitude: row.latitude ?? previous?.latitude,
+      longitude: row.longitude ?? previous?.longitude,
+      home_logo_url: row.home_logo_url || (previous?.home_team === row.home_team ? previous?.home_logo_url : ""),
+      away_logo_url: row.away_logo_url || (previous?.away_team === row.away_team ? previous?.away_logo_url : ""),
       season_id: seasonId,
       raw_json: row.raw_json || row
     });

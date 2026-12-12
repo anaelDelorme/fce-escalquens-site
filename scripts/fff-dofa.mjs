@@ -142,7 +142,7 @@ export function dofaMatchCollections(rows, {clubNo, clubCode, seasonYear}, refer
         terrain: terrain ? {nom: label(terrain), adresse: [label(terrain.address), terrain.zip_code, label(terrain.city)].filter(Boolean).join(' '),
           latitude: terrain.latitude, longitude: terrain.longitude} : undefined
       },
-      cachedAt: item.updated_at || item.modified_at,
+      cachedAt: item.external_updated_at || item.updated_at || item.modified_at,
       dofa: item
     });
   }

@@ -2,7 +2,7 @@ import { browserCollectStandings, verified2026 } from './standings-integrated.mj
 import { pathToFileURL } from 'node:url';
 import { dofaMatchCollections, fetchDofaPools, fetchDofaSeason } from './fff-dofa.mjs';
 import { browserProbePublicCalendar } from './fff-public-calendar-probe.mjs';
-import { readZenRowsQuota, ZENROWS_CREDITS_PER_REQUEST } from './fff-zenrows-quota.mjs';
+import { readZenRowsQuota, ZENROWS_CREDITS_PER_REQUEST, ZENROWS_MAX_CREDITS_PER_RUN } from './fff-zenrows-quota.mjs';
 import { browserCollectPublishedWeeks } from './fff-published-weeks.mjs';
 import { browserCollectCompetitionMatches, browserCollectCalendarFallback, browserCollectTeamMonths, fetchCompleteMatches, isCompleteMatchCollection, missingTeamMonthTargets } from './fff-match-coverage.mjs';
 const SYNC_VERSION='2026.11.23-semaines-publiees',CLUB_NO='101544',CLUB_CODE='550350',DISTRICT_NO='86';
@@ -32,6 +32,28 @@ export function zenRowsBudget(value, request=fetch, availableCredits=Infinity){
 let paidRequests;
 const zenRows=()=>paidRequests??=zenRowsBudget(process.env.FCE_ZENROWS_MAX_REQUESTS);
 const zenRowsEnabled=()=>Boolean(process.env.ZENROWS_API_KEY)&&zenRows().available();
+const requiresFreeQuota=()=>process.env.FCE_ZENROWS_REQUIRE_FREE_QUOTA==='true';
+
+export function zenRowsHttpError(status, body){
+  let error;
+  try{error=JSON.parse(body)}catch{}
+  // Ne pas transmettre le corps de la réponse, qui peut reprendre l’URL et ses paramètres.
+  const code=error?.code;
+  const providerCode=typeof code==='string'&&/^(?:AUTH|REQS|RESP|CTMG)\d{3}$/.test(code)?` (${code})`:'';
+  if(code==='AUTH010'){
+    const detail=typeof error.detail==='string'?error.detail:'';
+    const options=[
+      [/proxy_country|geo.?target/i,'proxy_country'],
+      [/premium[ _-]prox|residential[ _-]prox/i,'premium_proxy'],
+      [/js_instructions|(?:javascript|js)[ _-]instructions/i,'js_instructions'],
+      [/js_render|(?:javascript|js)[ _-]render/i,'js_render'],
+      [/json_response|json[ _-]response/i,'json_response']
+    ];
+    const option=options.find(([pattern])=>pattern.test(detail))?.[1];
+    return `HTTP ${status}${providerCode} — option ZenRows hors forfait${option?` (${option})`:''}`;
+  }
+  return `HTTP ${status}${providerCode}`;
+}
 
 let latestStandings=[];
 let latestStandingsInfo={
@@ -274,14 +296,11 @@ async function fetchPlateauDetailsZenRows(falPayload,existingEntries=[]){
   url.searchParams.set('apikey',apiKey);
   url.searchParams.set('url',missingTargets[0].url);
   url.searchParams.set('js_render','true');
-  url.searchParams.set('premium_proxy','true');
-  url.searchParams.set('proxy_country','fr');
-  url.searchParams.set('json_response','false');
   url.searchParams.set('js_instructions',JSON.stringify(instructions));
 
   const response=await zenRows().request(url,{headers:{accept:'application/json'},redirect:'follow',signal:AbortSignal.timeout(90000)});
   const body=await response.text();
-  if(!response.ok)throw new Error(`ZenRows plateaux HTTP ${response.status}`);
+  if(!response.ok)throw new Error(`ZenRows plateaux ${zenRowsHttpError(response.status,body)}`);
 
   const credits=response.headers.get('x-request-credits');
   const cost=response.headers.get('x-request-cost');
@@ -368,13 +387,10 @@ async function runFffBrowser(evaluate,ready,label, pagePath){
   url.searchParams.set('apikey',apiKey);
   url.searchParams.set('url',clubPage);
   url.searchParams.set('js_render','true');
-  url.searchParams.set('premium_proxy','true');
-  url.searchParams.set('proxy_country','fr');
-  url.searchParams.set('json_response','false');
   url.searchParams.set('js_instructions',JSON.stringify(instructions));
   const response=await zenRows().request(url,{headers:{accept:'application/json'},redirect:'follow',signal:AbortSignal.timeout(90000)});
   const body=await response.text();
-  if(!response.ok)throw new Error(`HTTP ${response.status}`);
+  if(!response.ok)throw new Error(zenRowsHttpError(response.status,body));
   const credits=response.headers.get('x-request-credits');
   const cost=response.headers.get('x-request-cost');
   if(credits)console.log(`${label} : ${credits} crédit(s) consommé(s).`);
@@ -1036,12 +1052,16 @@ export async function fetchPublicEpreuves(seasonYear, request=fetch){
   const response=await request(page.href,{headers:{...headers,accept:'text/html'},signal:AbortSignal.timeout(8000)});
   if(!response.ok)throw new Error(`calendrier public FFF HTTP ${response.status}`);
   const html=await response.text();
+  return readPublicEpreuves(html,page,seasonYear,request,true);
+}
+
+async function readPublicEpreuves(html,page,seasonYear,request,fetchTeamCalendars){
   const raw=html.match(/<script[^>]+id=["']ng-state["'][^>]*>([\s\S]*?)<\/script>/i)?.[1];
   if(!raw)throw new Error('données du calendrier public FFF absentes');
   const state=parseJson(raw,'ng-state');
   const teamLinks=[...html.matchAll(/href=["']([^"']*\/equipe\/[\w-]+[^"']*)["']/gi)]
     .map(([,href])=>({getAttribute:()=>href}));
-  const calendars=await browserCollectCalendarFallback(state,seasonYear,CLUB_NO,true,[],{
+  const calendars=await browserCollectCalendarFallback(state,seasonYear,CLUB_NO,fetchTeamCalendars,[],{
     document:{documentElement:{outerHTML:html},querySelectorAll:()=>teamLinks},
     location:page,
     fetch:(path,options)=>request(new URL(path,page).href,options)
@@ -1056,7 +1076,64 @@ export async function fetchPublicEpreuves(seasonYear, request=fetch){
     calendarPoolPaths:calendars.poolPaths};
 }
 
+async function requestFffViaZenRows(target){
+  const page=new URL(target);
+  if(page.protocol!=='https:'||!['epreuves.fff.fr','api-dofa.fff.fr','api-dofa.prd-aws.fff.fr'].includes(page.hostname)){
+    throw new Error('URL FFF hors périmètre');
+  }
+  const url=new URL('https://api.zenrows.com/v1/');
+  url.searchParams.set('url',page.href);
+  const response=await zenRows().request(url,{
+    headers:{'X-API-Key':process.env.ZENROWS_API_KEY},redirect:'error',signal:AbortSignal.timeout(45000)
+  });
+  if(!response.ok)throw new Error(zenRowsHttpError(response.status,await response.text()));
+  const credits=response.headers.get('x-request-credits');
+  if(credits==='1')console.log(`ZenRows standard : 1 crédit (${page.hostname}${page.pathname}).`);
+  return response;
+}
+
+async function fetchStandardZenRows(seasonYear){
+  const page=new URL(`https://epreuves.fff.fr/competition/club/${CLUB_CODE}-f-c-escalquens/club`);
+  const dofa=await fetchDofaSeason({clubNo:CLUB_NO,seasonYear},requestFffViaZenRows);
+  let payloads=epreuvesPayloadFromZenRows('');
+  let html='';
+  try{
+    const response=await requestFffViaZenRows(page);
+    html=await response.text();
+    payloads=await readPublicEpreuves(html,page,seasonYear,requestFffViaZenRows,false);
+  }catch(error){
+    console.log(`::warning title=Page club FFF::${String(error?.message||error).replace(/\r?\n/g,' ')}`);
+  }
+  try{
+    const {Window}=await import('happy-dom');
+    const window=new Window({url:page.href,settings:{
+      enableJavaScriptEvaluation:false,disableJavaScriptFileLoading:true,disableCSSFileLoading:true,
+      disableIframePageLoading:true
+    }});
+    try{
+      const {DOMParser}=window;
+      const document=new DOMParser().parseFromString(html,'text/html');
+      await browserCollectStandings([],CLUB_NO,CLUB_CODE,seasonYear,
+        [...knownCompetitions(seasonYear),...payloads.calendarPoolPaths.map(pool=>pool.path)],{}, {
+          document,location:page,DOMParser,
+          fetch:target=>String(target)===page.href?Promise.resolve(new Response(html)):requestFffViaZenRows(target)
+        });
+      const standings=epreuvesPayloadFromZenRows(document.documentElement.outerHTML);
+      payloads.standings=standings.standings;
+      payloads.standingsMeta=standings.standingsMeta;
+      payloads.standingsMetaPresent=standings.standingsMetaPresent;
+    }finally{await window.happyDOM.close()}
+  }catch(error){
+    console.log(`::warning title=Classements FFF::${String(error?.message||error).replace(/\r?\n/g,' ')}`);
+  }
+  if(!dofa.rows.length&&!payloadItems(payloads.matches).length&&!payloads.fal.sites?.length){
+    throw new Error(`ZenRows standard : ${[...new Set(dofa.errors)].slice(0,4).join(' ; ')}`);
+  }
+  return {...payloads,dofa};
+}
+
 async function fetchEpreuves(targetUrls){
+  const fallback=()=>requiresFreeQuota()?fetchStandardZenRows(targetUrls.seasonYear):fetchZenRows(targetUrls);
   try{
     const extraHeaders={accept:'application/ld+json, application/json',referer:`https://epreuves.fff.fr/competition/club/${CLUB_CODE}-escalquens-fc/club`};
     const probeIndex=targetUrls.probeIndex;
@@ -1077,15 +1154,15 @@ async function fetchEpreuves(targetUrls){
     if(matches.length===12&&fal.length===12)return {payloads:direct,transport:'direct'};
     if(!zenRowsEnabled())return {payloads:direct,transport:'direct partiel'};
     try{
-      const fallback=await fetchZenRows(targetUrls);
+      const supplement=await fallback();
       return {payloads:{
-        ...fallback,
-        matches:mergeMatchPayloads([fallback.matches,direct.matches]),
-        monthlyMatches:matches.length>=fallback.matchMonths?direct.monthlyMatches:fallback.monthlyMatches,
-        matchMonths:Math.max(matches.length,fallback.matchMonths),
-        fal:mergeFalPayloads([direct.fal,fallback.fal]),
-        falMonths:Math.max(fal.length,fallback.falMonths)
-      },transport:'direct + zenrows-browser'};
+        ...supplement,
+        matches:mergeMatchPayloads([supplement.matches,direct.matches]),
+        monthlyMatches:matches.length>=supplement.matchMonths?direct.monthlyMatches:supplement.monthlyMatches,
+        matchMonths:Math.max(matches.length,supplement.matchMonths),
+        fal:mergeFalPayloads([direct.fal,supplement.fal]),
+        falMonths:Math.max(fal.length,supplement.falMonths)
+      },transport:'direct + ZenRows'};
     }catch{
       return {payloads:direct,transport:'direct partiel'};
     }
@@ -1095,7 +1172,7 @@ async function fetchEpreuves(targetUrls){
       catch(publicError){throw new Error(`FFF direct : ${directError.message} ; ${publicError.message}`)}
     }
     console.log(`Accès FFF direct indisponible, essai via ZenRows : ${String(directError?.message||directError).replace(/\r?\n/g,' ')}`);
-    try{return {payloads:await fetchZenRows(targetUrls),transport:'zenrows-browser'}}
+    try{return {payloads:await fallback(),transport:requiresFreeQuota()?'ZenRows standard':'zenrows-browser'}}
     catch(zenrowsError){throw new Error(`FFF direct : ${directError?.message||directError} ; ZenRows : ${zenrowsError?.message||zenrowsError}`)}
   }
 }
@@ -1320,7 +1397,7 @@ async function collectEpreuvesFFF(){
     transport='DOFA';
   }
 
-  const dofa=await dofaClub;
+  const dofa=payloads.dofa||await dofaClub;
   if(!dofa.complete&&payloads.matchMonths<12){
     const poolPaths=[...knownCompetitions(seasonYear),...(payloads.calendarPoolPaths||[]).map(pool=>pool.path)];
     const pools=await fetchDofaPools(CLUB_NO,poolPaths,requestDofa);
@@ -1335,7 +1412,7 @@ async function collectEpreuvesFFF(){
   console.log(`FFF DOFA : ${additions['hydra:member'].length}/${dofa.rows.length} rencontres de la saison exploitables (${dofa.origin}), ${merged['hydra:member'].length-payloadItems(payloads.matches).length} inédites.`);
   payloads.matches=merged;
 
-  if(!payloads.standings?.length&&zenRowsEnabled()){
+  if(!payloads.standings?.length&&zenRowsEnabled()&&!requiresFreeQuota()){
     await collectStandingsSeparately(payloads,seasonYear);
   }
 
@@ -1405,7 +1482,8 @@ async function collectEpreuvesFFF(){
   const incomplete=[];
   if(!fullMatches)incomplete.push(`matchs : ${payloads.matchMonths}/12 mois valides, ${seasonMatches.length} matchs exploitables`);
   if(payloads.falMonths!==12)incomplete.push(`plateaux : ${payloads.falMonths}/12 mois valides`);
-  console.log(`FFF : ${seasonMatches.length} matchs et ${plateaux.length} plateaux reçus via ${transport}.`);
+  const scoredMatches=seasonMatches.filter(row=>row.home_score!=null&&row.away_score!=null).length;
+  console.log(`FFF : ${seasonMatches.length} matchs (dont ${scoredMatches} avec score) et ${plateaux.length} plateaux reçus via ${transport}.`);
   return {
     rows:[...seasonMatches,...plateaux],
     incomplete,
@@ -1616,13 +1694,13 @@ export function acceptsPartialImport({enabled,hasMatches,failures,accepted,expec
 }
 
 async function main(){
-  if(process.env.FCE_ZENROWS_REQUIRE_FREE_QUOTA==='true'&&zenRowsEnabled()){
+  if(requiresFreeQuota()&&zenRowsEnabled()){
     try{
       const quota=await readZenRowsQuota(process.env.ZENROWS_API_KEY);
       if(!quota.free||quota.spendable<ZENROWS_CREDITS_PER_REQUEST){
         throw new Error('enveloppe gratuite insuffisante');
       }
-      paidRequests=zenRowsBudget(zenRows().limit,fetch,quota.spendable);
+      paidRequests=zenRowsBudget(zenRows().limit,fetch,Math.min(quota.spendable,ZENROWS_MAX_CREDITS_PER_RUN));
     }catch{
       paidRequests=zenRowsBudget('0');
       console.log('::warning title=Quota ZenRows::Collecte payante ignorée : quota gratuit insuffisant ou indisponible.');
