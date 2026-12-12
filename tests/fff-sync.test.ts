@@ -38,6 +38,8 @@ test('ZenRows : le quota disponible tient compte du compte et des limites de sa 
 
 test('ZenRows : le diagnostic expose le code du fournisseur sans publier le corps de la réponse', () => {
   assert.equal(zenRowsHttpError(402, '{"code":"AUTH004","detail":"apikey=secret"}'), 'HTTP 402 (AUTH004)');
+  assert.equal(zenRowsHttpError(402, '{"code":"AUTH010","detail":"Option proxy_country requires an upgrade: apikey=secret"}'),
+    'HTTP 402 (AUTH010) — option ZenRows hors forfait (proxy_country)');
   assert.equal(zenRowsHttpError(402, '{"code":"apikey=secret"}'), 'HTTP 402');
   assert.equal(zenRowsHttpError(502, '<p>apikey=secret</p>'), 'HTTP 502');
 });

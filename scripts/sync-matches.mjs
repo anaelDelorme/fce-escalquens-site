@@ -34,10 +34,15 @@ const zenRows=()=>paidRequests??=zenRowsBudget(process.env.FCE_ZENROWS_MAX_REQUE
 const zenRowsEnabled=()=>Boolean(process.env.ZENROWS_API_KEY)&&zenRows().available();
 
 export function zenRowsHttpError(status, body){
-  let code;
-  try{code=JSON.parse(body)?.code}catch{}
+  let error;
+  try{error=JSON.parse(body)}catch{}
   // Ne pas transmettre le corps de la réponse, qui peut reprendre l’URL et ses paramètres.
+  const code=error?.code;
   const providerCode=typeof code==='string'&&/^(?:AUTH|REQS|RESP|CTMG)\d{3}$/.test(code)?` (${code})`:'';
+  if(code==='AUTH010'){
+    const option=typeof error.detail==='string'&&error.detail.match(/\b(?:proxy_country|premium_proxy|js_instructions|js_render)\b/i)?.[0];
+    return `HTTP ${status}${providerCode} — option ZenRows hors forfait${option?` (${option.toLowerCase()})`:''}`;
+  }
   return `HTTP ${status}${providerCode}`;
 }
 
@@ -283,7 +288,6 @@ async function fetchPlateauDetailsZenRows(falPayload,existingEntries=[]){
   url.searchParams.set('url',missingTargets[0].url);
   url.searchParams.set('js_render','true');
   url.searchParams.set('premium_proxy','true');
-  url.searchParams.set('proxy_country','fr');
   url.searchParams.set('json_response','false');
   url.searchParams.set('js_instructions',JSON.stringify(instructions));
 
@@ -377,7 +381,6 @@ async function runFffBrowser(evaluate,ready,label, pagePath){
   url.searchParams.set('url',clubPage);
   url.searchParams.set('js_render','true');
   url.searchParams.set('premium_proxy','true');
-  url.searchParams.set('proxy_country','fr');
   url.searchParams.set('json_response','false');
   url.searchParams.set('js_instructions',JSON.stringify(instructions));
   const response=await zenRows().request(url,{headers:{accept:'application/json'},redirect:'follow',signal:AbortSignal.timeout(90000)});
